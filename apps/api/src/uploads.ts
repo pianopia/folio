@@ -1,4 +1,5 @@
 import sharp, { type Metadata } from "sharp";
+import convertHeic from "heic-convert";
 import { Storage } from "@google-cloud/storage";
 import { HTTPException } from "hono/http-exception";
 import { Readable } from "node:stream";
@@ -6,9 +7,16 @@ export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 export const MAX_DIRECT_UPLOAD_BYTES = 100 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 64_000_000;
 export const MAX_NON_JPEG_PIXELS = 16_000_000;
+// WASM HEVC decode materializes a full raster (32 MP is ~128 MiB RGBA) plus
+// WASM and JPEG buffers, so this conservative ceiling fits the 1 GiB service.
+export const MAX_HEIF_PIXELS = 32_000_000;
 export const DIRECT_IMAGE_TYPES: Record<string, string> = {
   "image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
+  "image/heic": "heif", "image/heif": "heif",
 };
+export function equivalentImageTypes(a: string, b: string) {
+  return a === b || ((a === "image/heic" || a === "image/heif") && (b === "image/heic" || b === "image/heif"));
+}
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 sharp.cache(false);
 sharp.concurrency(1);
@@ -26,8 +34,9 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
       message: "画像は1枚20MB以下にしてください",
     });
   const bytes = Buffer.from(await file.arrayBuffer());
+  let previewBytes = bytes;
   const pipeline = sharp(bytes, {
-    limitInputPixels: 32_000_000,
+    limitInputPixels: 48_000_000,
     failOn: "warning",
   });
   try {
@@ -37,16 +46,19 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
       png: "image/png",
       webp: "image/webp",
       gif: "image/gif",
+      heif: file.type === "image/heic" || file.type === "image/heif" ? file.type : file.name.toLowerCase().endsWith(".heif") ? "image/heif" : "image/heic",
     };
     const contentType = formats[info.format ?? ""];
-    if (!contentType || !info.width || !info.height) throw Error();
-    const small = await pipeline
+    if (!contentType || !info.width || !info.height || info.width * info.height > (info.format === "heif" ? MAX_HEIF_PIXELS : 32_000_000)) throw Error();
+    if (info.format === "heif") previewBytes = Buffer.from(await convertHeic({ buffer: bytes, format: "JPEG", quality: 0.9 }));
+    const previewPipeline = sharp(previewBytes);
+    const small = await previewPipeline
       .clone()
       .rotate()
       .resize(512, 512, { fit: "inside", withoutEnlargement: true })
       .webp({ quality: 82 })
       .toBuffer();
-    const large = await pipeline
+    const large = await previewPipeline
       .clone()
       .rotate()
       .resize(1024, 1024, { fit: "inside", withoutEnlargement: true })
@@ -63,7 +75,7 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
     };
   } catch {
     throw new HTTPException(415, {
-      message: "JPEG・PNG・WebP・GIFの画像を選択してください（最大3200万画素）",
+      message: "JPEG・PNG・WebP・GIF・HEIC・HEIFの画像を選択してください（HEIC・HEIFは最大3200万画素）",
     });
   }
 }
@@ -120,16 +132,44 @@ export function cloudStorage(
  * JPEG is allowed to 64 MP because libvips can shrink JPEGs during decode before
  * creating the tiny previews. PNG/WebP/GIF stay at 16 MP: their full raster can
  * require ~64 MiB at 16 MP (RGBA), while a 64 MP raster alone is ~256 MiB;
- * decoder/encoder overhead at 32-64 MP could exhaust the service's 512 MiB limit.
- * Finalization runs one at a time and the two small previews are generated in parallel.
+ * decoder/encoder overhead at 32-64 MP could exhaust the service's 1 GiB limit.
+ * HEIF uses WASM libheif to make an in-memory JPEG preview source, then Sharp
+ * encodes previews sequentially. HEIC sequences use their primary image.
  */
 export async function prepareDirectPreviews(
   stream: () => NodeJS.ReadableStream | Promise<NodeJS.ReadableStream>,
   declaredType: string,
 ) {
   const expected = DIRECT_IMAGE_TYPES[declaredType];
-  if (!expected) throw new HTTPException(415, { message: "JPEG・PNG・WebP・GIFを選択してください" });
-  const pixelLimit = expected === "jpeg" ? MAX_IMAGE_PIXELS : MAX_NON_JPEG_PIXELS;
+  if (!expected) throw new HTTPException(415, { message: "JPEG・PNG・WebP・GIF・HEIC・HEIFを選択してください" });
+  const pixelLimit = expected === "jpeg" ? MAX_IMAGE_PIXELS : expected === "heif" ? MAX_HEIF_PIXELS : MAX_NON_JPEG_PIXELS;
+  if (expected === "heif") {
+    let source: NodeJS.ReadableStream | undefined;
+    let sourceReady = false;
+    let sourceFailed = false;
+    let onSourceError: (() => void) | undefined;
+    try {
+      source = await stream();
+      sourceReady = true;
+      onSourceError = () => { sourceFailed = true; };
+      source.on("error", onSourceError);
+      const chunks: Buffer[] = [];
+      for await (const chunk of source as AsyncIterable<Uint8Array>) chunks.push(Buffer.from(chunk));
+      source.removeListener("error", onSourceError);
+      const original = Buffer.concat(chunks);
+      const info = await sharp(original, { limitInputPixels: pixelLimit }).metadata();
+      if (info.format !== "heif" || !info.width || !info.height || info.width * info.height > pixelLimit) throw Error();
+      const previewSource = Buffer.from(await convertHeic({ buffer: original, format: "JPEG", quality: 0.9 }));
+      const small = await sharp(previewSource).rotate().resize(512, 512, { fit: "inside", withoutEnlargement: true }).webp({ quality: 82 }).toBuffer();
+      const large = await sharp(previewSource).rotate().resize(1024, 1024, { fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+      return { width: info.width, height: info.height, contentType: declaredType, previews: { 512: small, 1024: large } };
+    } catch {
+      if (source && onSourceError) source.removeListener("error", onSourceError);
+      (source as (NodeJS.ReadableStream & { destroy?: () => void }) | undefined)?.destroy?.();
+      if (!sourceReady || sourceFailed) throw new HTTPException(502, { message: "画像の読み込みに失敗しました。少し待って再試行してください" });
+      throw new HTTPException(415, { message: `HEIC・HEIFを読み込めません。最大3200万画素です。` });
+    }
+  }
   let source: NodeJS.ReadableStream | undefined;
   let sourceFailed = false;
   let sourceFailure: unknown;
@@ -184,7 +224,7 @@ export async function prepareDirectPreviews(
     if (sourceFailed) {
       throw new HTTPException(502, { message: "画像の読み込みに失敗しました。少し待って再試行してください" });
     }
-    throw new HTTPException(415, { message: `画像を読み込めません。JPEGは最大6400万画素、PNG・WebP・GIFは最大1600万画素です。` });
+    throw new HTTPException(415, { message: `画像を読み込めません。JPEGは最大6400万画素、PNG・WebP・GIFは最大1600万画素、HEIC・HEIFは最大3200万画素です。HEICシーケンスはプライマリ画像を使用します。` });
   }
 }
 

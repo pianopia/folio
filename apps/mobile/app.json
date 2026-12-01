@@ -8,7 +8,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "studio.folio.app",
-      "buildNumber": "1",
+      "buildNumber": "5",
       "appleTeamId": "G28EXCQ6J5",
       "usesAppleSignIn": true,
       "infoPlist": {
@@ -26,7 +26,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "撮影モードで写真を撮影し、選択した保存先に保存するために使用します。",
+          "cameraPermission": "テクスチャや作品を撮影し、選択した保存先へアップロードするために使用します。",
           "microphonePermission": false,
           "recordAudioAndroid": false
         }
@@ -37,6 +37,20 @@
           "photosPermission": "作品としてアップロードする写真を選択するために使用します。",
           "cameraPermission": false,
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "iosShareExtensionName": "Folio Share",
+          "iosShareExtensionBundleIdentifier": "studio.folio.app.FolioShare",
+          "iosAppGroupIdentifier": "group.studio.folio.app",
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsImageWithMaxCount": 100,
+            "NSExtensionActivationSupportsFileWithMaxCount": 100
+          },
+          "androidIntentFilters": ["image/*"],
+          "androidMultiIntentFilters": ["image/*"]
         }
       ],
       "expo-secure-store",
