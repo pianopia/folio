@@ -191,9 +191,10 @@ export async function prepareDirectPreviews(
     destroyInput = (error) => input.destroy(error);
     const metadata = input.metadata();
     const smallPreview = input.clone().rotate().resize(512, 512, { fit: "inside", withoutEnlargement: true, fastShrinkOnLoad: true }).webp({ quality: 82 }).toBuffer();
+    const largePreview = input.clone().rotate().resize(1024, 1024, { fit: "inside", withoutEnlargement: true, fastShrinkOnLoad: true }).webp({ quality: 85 }).toBuffer();
     // Attach rejection handling before piping the source so failures cannot become
     // unhandled while Sharp is decoding the stream.
-    tasks = Promise.all([metadata, smallPreview]).then(async ([info, small]) => [info, small, await input.clone().rotate().resize(1024, 1024, { fit: "inside", withoutEnlargement: true, fastShrinkOnLoad: true }).webp({ quality: 85 }).toBuffer()] as [Metadata, Buffer, Buffer]).then(
+    tasks = Promise.all([metadata, smallPreview, largePreview]).then(
       (result) => ({ result }),
       (error: unknown) => ({ error }),
     );
@@ -212,7 +213,7 @@ export async function prepareDirectPreviews(
     removeSourceErrorListener();
     if ("error" in settled) throw settled.error;
     const [info, small, large] = settled.result;
-    if (info.format !== expected || !info.width || !info.height || info.width * info.height > pixelLimit || (expected !== "heif" && (info.pages ?? 1) > 1)) throw Error("unsupported, multi-frame, or too many pixels");
+    if (info.format !== expected || !info.width || !info.height || info.width * info.height > pixelLimit) throw Error("unsupported or too many pixels");
     return { width: info.width, height: info.height, contentType: declaredType, previews: { 512: small, 1024: large } };
   } catch {
     source?.unpipe();

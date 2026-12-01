@@ -302,7 +302,7 @@ export default function UploadPanel({
       )}
       <label
         className={`upload-dropzone${dragging ? " dragging" : ""}`}
-        title={`JPEG / PNG / WebP / GIF · ${Math.floor((status?.maxDirectBytes ?? 20 * 1024 * 1024) / (1024 * 1024))}MBまで · 最大10枚 · ドロップ可`}
+        title={`JPEG / PNG / WebP / GIF / HEIC / HEIF · ${Math.floor((status?.maxDirectBytes ?? 20 * 1024 * 1024) / (1024 * 1024))}MBまで · 最大10枚 · ドロップ可`}
         onDragOver={(e) => {
           e.preventDefault();
           setDragging(true);
