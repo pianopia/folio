@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   SafeAreaView,
   StatusBar,
@@ -24,6 +24,10 @@ import * as SecureStore from "expo-secure-store";
 import * as Crypto from "expo-crypto";
 import * as Clipboard from "expo-clipboard";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useShareIntent } from "expo-share-intent";
+import ShareImport, { retainSharedFiles } from "./ShareImport";
+import { configureBurstRuntime, ensureNetworkMonitor } from "./burstQueueRuntime";
+import { splitSharedFiles } from "./sharePayload";
 import {
   initialArtworks,
   initialGroups,
@@ -34,6 +38,8 @@ import {
 type Data = { artworks: Artwork[]; groups: Group[] };
 const initial = { artworks: initialArtworks, groups: initialGroups };
 export default function App() {
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
+  const handledShareKeys = useRef(new Set<string>());
   const [data, setData] = useState<Data>(initial),
     [api, setApi] = useState("https://folio-biti2v34ya-an.a.run.app"),
     [token, setToken] = useState(""),
@@ -214,6 +220,8 @@ export default function App() {
     );
   }
   const [userId, setUserId] = useState("");
+  const [sharePending, setSharePending] = useState(false);
+  const [shareNotice, setShareNotice] = useState("");
   const [deviceLogin, setDeviceLogin] = useState<{
     deviceCode: string;
     userCode: string;
@@ -234,6 +242,46 @@ export default function App() {
     }
     return r.status === 204 ? (undefined as T) : r.json();
   }
+  const onShareUploaded = (art: Artwork) => setData((d) => ({ artworks: [art, ...d.artworks.filter((a) => a.id !== art.id)], groups: d.groups }));
+  configureBurstRuntime({ api, token, userId, onUploaded: onShareUploaded });
+  useEffect(() => { ensureNetworkMonitor(); }, [api]);
+  useEffect(() => {
+    void AsyncStorage.getItem("folio-share-import-pending-v1").then((value) => setSharePending(!!value && value !== "[]"));
+  }, []);
+  useEffect(() => {
+    if (!sharePending) return;
+    if (!token || !userId) {
+      setShareNotice("共有した写真を保存しました。アップロードするにはログインしてください。ログイン後に保存先を選べます。");
+      setModal("settings");
+    } else {
+      setShareNotice((notice) => notice.startsWith("共有した写真を保存しました") ? "" : notice);
+      setModal((current) => current === "settings" ? null : current);
+    }
+  }, [sharePending, token, userId]);
+  useEffect(() => {
+    if (!hasShareIntent || !shareIntent) return;
+    let active = true;
+    const files = shareIntent.files || [];
+    const shareKey = files.map((file) => file.path).join("|");
+    if (handledShareKeys.current.has(shareKey)) return;
+    handledShareKeys.current.add(shareKey);
+    const { skipped } = splitSharedFiles(files);
+    void retainSharedFiles(files).then((retained) => {
+      if (!active) return;
+      setSharePending(retained.length > 0);
+      if (skipped) {
+        setShareNotice(`${skipped}件は画像ではないため取り込みませんでした。画像を選択して共有してください。`);
+        if (!retained.length) setModal("settings");
+      }
+      resetShareIntent();
+    }).catch(() => {
+      if (!active) return;
+      handledShareKeys.current.delete(shareKey);
+      setShareNotice("共有した写真を保存できませんでした。もう一度共有してください。");
+      resetShareIntent();
+    });
+    return () => { active = false; };
+  }, [hasShareIntent, shareIntent, resetShareIntent]);
   useEffect(() => {
     (async () => {
       const [a, t, d] = await Promise.all([
@@ -504,6 +552,7 @@ export default function App() {
             <Text style={s.help}>
               {userEmail || "ログインしてライブラリを利用できます。"}
             </Text>
+            {!!shareNotice && <Text style={[s.help, { color: "#9a342c" }]}>{shareNotice}</Text>}
             {appleAvailable && appleConfigured && !appleLinked && (
               <AppleAuthentication.AppleAuthenticationButton
                 buttonType={
@@ -1155,6 +1204,13 @@ export default function App() {
         onUploaded={(art) => setData((d) => ({ artworks: [art, ...d.artworks.filter((a) => a.id !== art.id)], groups: d.groups }))}
         onClose={() => setBurstOpen(false)}
       />}
+      <ShareImport
+        groups={data.groups.filter((g) => g.ownerId === userId)}
+        userId={userId}
+        visible={!!token && !!userId && sharePending}
+        notice={shareNotice}
+        onClose={() => setSharePending(false)}
+      />
     </SafeAreaView>
   );
 }

@@ -6,6 +6,7 @@ export type BurstItem = {
   nextAttemptAt: number; lastError: string | null; width?: number; height?: number;
   contentType?: string; uploadId?: string; uploadUrl?: string; uploadHeaders?: Record<string, string>;
   uploadPhase?: "put" | "complete";
+  collection?: string;
 };
 export type BurstResult = { ok: true } | { ok: false; status?: number; message: string; retryable?: boolean };
 export type BurstDeps = {
@@ -144,9 +145,9 @@ export class BurstQueue {
   async enqueue(item: Omit<BurstItem, "status" | "attempts" | "nextAttemptAt" | "lastError">) {
     if (!this.restored) await this.restore();
     const record: BurstItem = { ...item, status: "待機", attempts: 0, nextAttemptAt: this.deps.now(), lastError: null };
-    if (record.size > MAX_BYTES) { record.status = "失敗"; record.lastError = "画像は1枚100MB以下にしてください。撮り直してください。"; }
+    if (record.size > MAX_BYTES) { record.status = "失敗"; record.lastError = "画像は1枚100MB以下です。元画像を小さくするか、別の画像を選んでください。"; }
     else if (record.width && record.height && record.width * record.height > MAX_PIXELS) {
-      record.status = "失敗"; record.lastError = "写真が6400万画素を超えています。撮影サイズを変更してください。";
+      record.status = "失敗"; record.lastError = "画像が6400万画素を超えています。別の画像を選んでください。";
     }
     this.items.push(record); await this.persist();
     if (record.status === "待機") void this.process();
