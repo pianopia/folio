@@ -25,9 +25,9 @@ import * as Crypto from "expo-crypto";
 import * as Clipboard from "expo-clipboard";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useShareIntent } from "expo-share-intent";
-import ShareImport, { retainSharedFiles } from "./ShareImport";
+import ShareImport, { discardRetainedSharedFiles, retainSharedFiles } from "./ShareImport";
 import { configureBurstRuntime, ensureNetworkMonitor } from "./burstQueueRuntime";
-import { splitSharedFiles } from "./sharePayload";
+import { shareSkipNotice, splitSharedFiles } from "./sharePayload";
 import {
   initialArtworks,
   initialGroups,
@@ -221,6 +221,7 @@ export default function App() {
   }
   const [userId, setUserId] = useState("");
   const [sharePending, setSharePending] = useState(false);
+  const [shareImportOpen, setShareImportOpen] = useState(false);
   const [shareNotice, setShareNotice] = useState("");
   const [deviceLogin, setDeviceLogin] = useState<{
     deviceCode: string;
@@ -251,11 +252,14 @@ export default function App() {
   useEffect(() => {
     if (!sharePending) return;
     if (!token || !userId) {
-      setShareNotice("共有した写真を保存しました。アップロードするにはログインしてください。ログイン後に保存先を選べます。");
+      setShareNotice((notice) => notice.includes("アップロードするにはログインしてください")
+        ? notice
+        : [notice, "共有した写真を保存しました。アップロードするにはログインしてください。ログイン後に保存先を選べます。"].filter(Boolean).join("\n"));
       setModal("settings");
     } else {
-      setShareNotice((notice) => notice.startsWith("共有した写真を保存しました") ? "" : notice);
+      setShareNotice((notice) => notice.replace("共有した写真を保存しました。アップロードするにはログインしてください。ログイン後に保存先を選べます。", "").trim());
       setModal((current) => current === "settings" ? null : current);
+      setShareImportOpen(true);
     }
   }, [sharePending, token, userId]);
   useEffect(() => {
@@ -265,13 +269,14 @@ export default function App() {
     const shareKey = files.map((file) => file.path).join("|");
     if (handledShareKeys.current.has(shareKey)) return;
     handledShareKeys.current.add(shareKey);
-    const { skipped } = splitSharedFiles(files);
+    const split = splitSharedFiles(files);
+    setShareNotice(shareSkipNotice(split));
     void retainSharedFiles(files).then((retained) => {
       if (!active) return;
       setSharePending(retained.length > 0);
-      if (skipped) {
-        setShareNotice(`${skipped}件は画像ではないため取り込みませんでした。画像を選択して共有してください。`);
-        if (!retained.length) setModal("settings");
+      if (split.skipped) {
+        const notice = shareSkipNotice(split);
+        if (!retained.length) Alert.alert("取り込めない項目があります", notice);
       }
       resetShareIntent();
     }).catch(() => {
@@ -1015,6 +1020,10 @@ export default function App() {
         }}
         ListHeaderComponent={
           <>
+            {!!sharePending && !!token && !!userId && !shareImportOpen && <View style={{ marginVertical: 8, padding: 12, borderRadius: 10, backgroundColor: "#e8efe3", flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <Pressable onPress={() => setShareImportOpen(true)} style={{ flex: 1 }}><Text style={{ color: "#344b2e", fontWeight: "700" }}>共有した写真が未送信です　›</Text></Pressable>
+              <Pressable onPress={() => void discardRetainedSharedFiles().then(() => setSharePending(false))}><Text style={{ color: "#9a342c" }}>破棄</Text></Pressable>
+            </View>}
             {!driveConnected && (
               <View style={s.hero}>
                 <Text style={s.eyebrow}>A LITTLE SPACE FOR BIG IDEAS</Text>
@@ -1207,9 +1216,11 @@ export default function App() {
       <ShareImport
         groups={data.groups.filter((g) => g.ownerId === userId)}
         userId={userId}
-        visible={!!token && !!userId && sharePending}
+        visible={!!token && !!userId && shareImportOpen}
         notice={shareNotice}
-        onClose={() => setSharePending(false)}
+        onClose={() => setShareImportOpen(false)}
+        onDiscard={() => { void discardRetainedSharedFiles().then(() => { setSharePending(false); setShareImportOpen(false); }); }}
+        onEnqueued={() => setSharePending(false)}
       />
     </SafeAreaView>
   );

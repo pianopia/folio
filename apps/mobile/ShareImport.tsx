@@ -10,6 +10,16 @@ import { getSharedQueue } from "./burstQueueRuntime";
 import { shareRecords, type ShareRecord, type SharedFile } from "./sharePayload";
 
 const PENDING_KEY = "folio-share-import-pending-v1";
+export async function discardRetainedSharedFiles() {
+  const raw = await AsyncStorage.getItem(PENDING_KEY);
+  const files = JSON.parse(raw || "[]") as ShareRecord[];
+  for (const item of files) {
+    const file = new File(item.uri);
+    if (file.exists) file.delete();
+  }
+  await AsyncStorage.removeItem(PENDING_KEY);
+}
+
 export async function retainSharedFiles(files: SharedFile[]) {
   const incoming = shareRecords(files, Crypto.randomUUID, Date.now());
   const directory = new Directory(Paths.document, "share-uploads");
@@ -27,8 +37,8 @@ export async function retainSharedFiles(files: SharedFile[]) {
   return all;
 }
 
-export default function ShareImport({ groups, userId, visible, notice, onClose }: {
-  groups: Group[]; userId: string; visible: boolean; notice?: string; onClose: () => void;
+export default function ShareImport({ groups, userId, visible, notice, onClose, onDiscard, onEnqueued }: {
+  groups: Group[]; userId: string; visible: boolean; notice?: string; onClose: () => void; onDiscard: () => void; onEnqueued: () => void;
 }) {
   const [items, setItems] = useState<ShareRecord[]>([]);
   const [groupId, setGroupId] = useState("");
@@ -48,6 +58,7 @@ export default function ShareImport({ groups, userId, visible, notice, onClose }
     await AsyncStorage.removeItem(PENDING_KEY);
     setItems([]);
     setEnqueued(true);
+    onEnqueued();
   }
   const counts = { 待機: 0, 送信中: 0, 完了: 0, 失敗: 0 };
   queueItems.filter((item) => item.userId === userId).forEach((item) => counts[item.status]++);
@@ -61,6 +72,7 @@ export default function ShareImport({ groups, userId, visible, notice, onClose }
         <ScrollView style={{ marginTop: 16 }} contentContainerStyle={{ gap: 10 }}>{groups.map((group) => <Pressable key={group.id} onPress={() => setGroupId(group.id)} style={{ padding: 16, borderRadius: 10, backgroundColor: groupId === group.id ? "#dce8d5" : "white" }}><Text style={{ fontSize: 16, color: "#263321" }}>{group.name}　›</Text></Pressable>)}</ScrollView>
         {!groups.length && <Text style={{ color: "#8a402f", marginTop: 12 }}>書き込み可能なグループがありません。</Text>}
         <Pressable disabled={!groupId} onPress={() => void enqueue()} style={{ padding: 16, backgroundColor: groupId ? "#597d4d" : "#aaa", borderRadius: 10, marginTop: 12 }}><Text style={{ textAlign: "center", color: "white", fontWeight: "700" }}>アップロードを開始</Text></Pressable>
+        <Pressable onPress={onDiscard} style={{ padding: 10, alignSelf: "center" }}><Text style={{ color: "#9a342c" }}>共有した写真を破棄</Text></Pressable>
       </> : <Text style={{ marginTop: 18, color: "#52604b" }}>{enqueued ? "共有した写真をアップロードキューに追加しました。" : "共有した写真を読み込んでいます…"}</Text>}
       <Text style={{ marginTop: 16, color: "#52604b" }}>待機 {counts.待機}　送信中 {counts.送信中}　完了 {counts.完了}　失敗 {counts.失敗}</Text>
       {queueItems.filter((item) => item.userId === userId && item.status === "失敗").map((item) => <View key={item.id} style={{ flexDirection: "row", gap: 12, paddingVertical: 8 }}><Text style={{ flex: 1, color: "#9a342c" }} numberOfLines={2}>{item.filename}: {item.lastError}</Text><Pressable onPress={() => void queue.retry(item.id)}><Text style={{ color: "#42683a" }}>再試行</Text></Pressable><Pressable onPress={() => void queue.discard(item.id)}><Text style={{ color: "#9a342c" }}>破棄</Text></Pressable></View>)}
