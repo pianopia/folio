@@ -8,14 +8,14 @@ describe("shared payload mapping", () => {
       { path: "file:///b.pdf", mimeType: "application/pdf" },
       { path: "file:///c.png", mimeType: "IMAGE/PNG" },
       { path: "file:///d.HEIC", fileName: "d.HEIC", mimeType: "image/heic" },
+      { path: "file:///h.heif", fileName: "h.heif", mimeType: "image/heif" },
       { path: "file:///e.PNG", fileName: "e.PNG", mimeType: "application/octet-stream" },
       { path: "file:///f.webp", fileName: "f.webp" },
       { path: "file:///g.jpg", fileName: "g.jpg", mimeType: "application/pdf" },
     ]);
-    expect(result.images.map((file) => file.path)).toEqual(["file:///a.jpg", "file:///c.png", "file:///e.PNG", "file:///f.webp"]);
-    expect(result).toMatchObject({ skipped: 3, unsupportedFormat: 1, nonImage: 2 });
-    expect(shareSkipNotice(result)).toContain("JPEG・PNG・WebP・GIFのみ");
-    expect(shareSkipNotice(result)).toContain("HEIC・HEIF");
+    expect(result.images.map((file) => file.path)).toEqual(["file:///a.jpg", "file:///c.png", "file:///d.HEIC", "file:///h.heif", "file:///e.PNG", "file:///f.webp"]);
+    expect(result).toMatchObject({ skipped: 2, unsupportedFormat: 0, nonImage: 2 });
+    expect(shareSkipNotice(result)).toContain("JPEG・PNG・WebP・GIF・HEIC・HEIF");
     expect(shareSkipNotice(result)).toContain("2件は画像ではない項目");
   });
 
@@ -28,6 +28,7 @@ describe("shared payload mapping", () => {
     expect(records).toEqual([
       { id: "id", uri: "file:///photo.JPG", filename: "photo.JPG", contentType: "image/jpeg", size: 1234, width: 4000, height: 3000, createdAt: 99 },
       { id: "id", uri: "file:///anim.gif", filename: "anim.gif", contentType: "image/gif", size: 90, width: undefined, height: undefined, createdAt: 99 },
+      { id: "id", uri: "file:///original.heic", filename: "original.heic", contentType: "image/heic", size: 12, width: undefined, height: undefined, createdAt: 99 },
     ]);
   });
 });

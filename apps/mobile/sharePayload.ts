@@ -2,7 +2,7 @@ export type SharedFile = { path: string; mimeType?: string | null; fileName?: st
 export type ShareRecord = { id: string; uri: string; filename: string; contentType: string; size: number; width?: number; height?: number; createdAt: number };
 
 const MIME_TYPES: Record<string, string> = {
-  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif",
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif",
 };
 
 function extension(file: SharedFile) {
@@ -44,10 +44,10 @@ export function splitSharedFiles(files: SharedFile[]) {
 export function shareSkipNotice(result: ReturnType<typeof splitSharedFiles>) {
   if (!result.skipped) return "";
   const reasons = [
-    result.unsupportedFormat ? `${result.unsupportedFormat}件は非対応の画像形式（HEIC・HEIFなど）` : "",
+    result.unsupportedFormat ? `${result.unsupportedFormat}件は非対応の画像形式` : "",
     result.nonImage ? `${result.nonImage}件は画像ではない項目` : "",
   ].filter(Boolean);
-  return `共有項目のうち${result.skipped}件を取り込みませんでした（${reasons.join("、")}）。Folioでアップロードできる画像はJPEG・PNG・WebP・GIFのみです。HEIC・HEIFには対応していません。`;
+  return `共有項目のうち${result.skipped}件を取り込みませんでした（${reasons.join("、")}）。Folioでアップロードできる画像はJPEG・PNG・WebP・GIF・HEIC・HEIFです。`;
 }
 
 export function shareRecords(files: SharedFile[], id: () => string, now: number): ShareRecord[] {

@@ -80,7 +80,7 @@ export default function UploadImages({
         selectionLimit: Math.max(1, 10 - assets.length),
         quality: 1,
         preferredAssetRepresentationMode:
-          ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+          ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
       });
       if (!result.canceled) {
         const selected = [...assets];

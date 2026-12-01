@@ -7,6 +7,7 @@ type Item = {
   id: string;
   file: File;
   preview: string;
+  heif: boolean;
   state: "ready" | "uploading" | "done" | "error";
   progress: number;
   error?: string;
@@ -27,6 +28,7 @@ function upload(
   onProgress: (value: number) => void,
   status: Status | null,
 ) {
+  const contentType = file.type || ({ heic: "image/heic", heif: "image/heif" }[file.name.split(".").pop()?.toLowerCase() ?? ""] ?? "");
   const legacyLimit = status?.maxBytes ?? 20 * 1024 * 1024;
   if (file.size > legacyLimit && status?.directUpload && status.maxDirectBytes) {
     return (async () => {
@@ -34,7 +36,7 @@ function upload(
         uploadId: string; uploadUrl: string; method: "PUT"; headers: Record<string, string>;
       }>("/uploads/init", {
         method: "POST",
-        body: JSON.stringify({ groupId, filename: file.name, contentType: file.type, size: file.size, collection }),
+        body: JSON.stringify({ groupId, filename: file.name, contentType, size: file.size, collection }),
       });
       await new Promise<void>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -201,18 +203,17 @@ export default function UploadPanel({
         unique.some(
         (file) =>
           file.size > (status?.maxDirectBytes ?? 20 * 1024 * 1024) ||
-          !["image/jpeg", "image/png", "image/webp", "image/gif"].includes(
-            file.type,
-          ),
+          !["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"].includes(file.type) && !/\.hei[cf]$/i.test(file.name),
       )
     ) {
-      setError(`JPEG・PNG・WebP・GIFを1枚${Math.floor((status?.maxDirectBytes ?? 20 * 1024 * 1024) / (1024 * 1024))}MB以下で選択してください`);
+      setError(`JPEG・PNG・WebP・GIF・HEIC・HEIFを1枚${Math.floor((status?.maxDirectBytes ?? 20 * 1024 * 1024) / (1024 * 1024))}MB以下で選択してください`);
       return;
     }
     const added: Item[] = unique.map((file) => ({
       id: crypto.randomUUID(),
       file,
       preview: URL.createObjectURL(file),
+      heif: file.type === "image/heic" || file.type === "image/heif" || /\.hei[cf]$/i.test(file.name),
       state: "ready",
       progress: 0,
     }));
@@ -324,7 +325,7 @@ export default function UploadPanel({
           ref={input}
           type="file"
           aria-label="アップロードする画像"
-          accept=".jpg,.jpeg,.png,.webp,.gif,image/jpeg,image/png,image/webp,image/gif"
+          accept=".jpg,.jpeg,.png,.webp,.gif,.heic,.heif,image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
           multiple
           disabled={busy || !status?.canUpload}
           onChange={(e) => {
@@ -378,9 +379,9 @@ export default function UploadPanel({
               onClick={() => setPreviewId(item.id)}
               aria-label={`${item.file.name}を大きくプレビュー`}
               title={item.file.name}
-              disabled={busy}
+              disabled={busy || item.heif}
             >
-              <img src={item.preview} alt="" />
+              {item.heif ? <span className="upload-heif-placeholder">HEIC / HEIF<br />アップロード後にプレビューを生成</span> : <img src={item.preview} alt="" />}
             </button>
             <div className="upload-item-status">
               {item.state === "done" && (
