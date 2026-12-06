@@ -676,6 +676,43 @@ main {
   display: block;
   margin-bottom: 21px;
 }
+.art-thumb {
+  position: relative;
+}
+.thumbnail-actions {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.art-thumb:hover .thumbnail-actions,
+.art-thumb:focus-within .thumbnail-actions {
+  opacity: 1;
+}
+.thumbnail-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 5px;
+  padding: 7px 9px;
+  color: #34402d;
+  background: #fffF;
+  font-size: 10px;
+  box-shadow: 0 2px 8px #1b2e2130;
+}
+.thumbnail-actions button:focus-visible {
+  outline: 2px solid #6a7b58;
+  outline-offset: 2px;
+}
+@media (hover: none), (max-width: 700px) {
+  .thumbnail-actions { opacity: 1; }
+  .thumbnail-actions button { padding: 7px; }
+  .thumbnail-actions button span { display: none; }
+}
 .art-image {
   display: block;
   border-radius: 8px;

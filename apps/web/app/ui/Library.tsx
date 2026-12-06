@@ -23,7 +23,6 @@ import {
   Menu,
   Cloud,
   Layers,
-  Download,
   Copy,
   LoaderCircle,
 } from "lucide-react";
@@ -41,6 +40,7 @@ import {
 } from "./api";
 
 import { copyArtworkImage } from "./clipboard";
+import { artworkFileLink, downloadArtworkFile, ThumbnailFileActions } from "./thumbnail-files";
 
 import ArtImage, { DriveThumbnail } from "./ArtImage";
 import {
@@ -150,6 +150,23 @@ export default function Library() {
       );
     } finally {
       setCopyingId(null);
+    }
+  }
+  async function copyFileLink(art: Artwork) {
+    const url = artworkFileLink(art, window.location.origin);
+    try {
+      await navigator.clipboard.writeText(url);
+      notify("ファイルのリンクをコピーしました");
+    } catch {
+      notify("リンクをコピーできませんでした。ブラウザのクリップボード権限を確認してください。");
+    }
+  }
+  async function downloadArtwork(art: Artwork) {
+    try {
+      await downloadArtworkFile(art, window.location.origin, getAuthToken());
+      notify("ダウンロードを開始しました");
+    } catch {
+      notify("ファイルをダウンロードできませんでした。アクセス権を確認してください。");
     }
   }
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
@@ -843,6 +860,7 @@ export default function Library() {
             >
               {visible.map((a, i) => (
                 <article className="art-card" key={a.id}>
+                  <div className="art-thumb">
                   <button
                     className={`art-image image-${i % 6}`}
                     onClick={() => {
@@ -865,6 +883,8 @@ export default function Library() {
                       )}
                     </span>
                   </button>
+                  <ThumbnailFileActions onCopy={(event) => { event.stopPropagation(); void copyFileLink(a); }} onDownload={(event) => { event.stopPropagation(); void downloadArtwork(a); }} />
+                  </div>
                   <button
                     type="button"
                     className="copy-image"

@@ -114,6 +114,12 @@ test("unconnected users upload private originals and bounded previews to Storage
     expect(loaded.status).toBe(200);
     expect(Buffer.from(await loaded.arrayBuffer())).toEqual(original);
     expect(loaded.headers.get("Cache-Control")).toBe("no-store");
+    expect(loaded.headers.get("content-disposition")).toBeNull();
+    const download = await a(`/artworks/${art.id}/image?download=1`);
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-disposition")).toContain('attachment; filename="Artwork.png"');
+    expect(Buffer.from(await download.arrayBuffer())).toEqual(original);
+    expect((await app.request(origin + `/api/artworks/${art.id}/image?download=1`)).status).toBe(401);
     const preview = await a(`/artworks/${art.id}/thumbnail?size=512`);
     expect(preview.headers.get("content-type")).toBe("image/webp");
     expect(
@@ -145,6 +151,9 @@ test("multipart HEIC stores the untouched original and emits browser-safe WebP p
     expect(art.contentType).toBe("image/heic");
     expect(store.data.get(`${art.storageKey}/original`)?.bytes).toEqual(heic);
     expect(store.data.get(`${art.storageKey}/original`)?.type).toBe("image/heic");
+    const download = await client(app, "a")(`/artworks/${art.id}/image?download=1`);
+    expect(download.headers.get("content-disposition")).toContain('filename="texture.heic"');
+    expect(Buffer.from(await download.arrayBuffer())).toEqual(Buffer.from(heic));
     for (const size of [512, 1024]) {
       const preview = store.data.get(`${art.storageKey}/${size}.webp`)!;
       expect(preview.type).toBe("image/webp");
