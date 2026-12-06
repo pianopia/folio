@@ -845,7 +845,18 @@ export async function createApp(options: Options = {}) {
       },
     });
   }
-  async function image(userId: string, id: string) {
+  function downloadHeaders(filename: string) {
+    const safe = filename.replace(/[\/\r\n\0]/g, "_").trim() || "artwork";
+    const fallback = safe.replace(/[^\x20-\x7E]/g, "_").replace(/["\\]/g, "_");
+    return { "Content-Disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(safe)}` };
+  }
+  function artworkFilename(art: Artwork) {
+    const extByType: Record<string, string> = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "image/heic": ".heic", "image/heif": ".heif" };
+    const title = art.title.replace(/[\/\r\n\0]/g, "_").trim() || "artwork";
+    const ext = extByType[art.contentType ?? ""] ?? ".img";
+    return /\.[a-z0-9]{2,5}$/i.test(title) ? title : `${title}${ext}`;
+  }
+  async function image(userId: string, id: string, filename?: string) {
     if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new HTTPException(400);
     const access = await googleToken(userId);
     const r = await fetch(
@@ -866,6 +877,7 @@ export async function createApp(options: Options = {}) {
         Vary: "Authorization, Cookie",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
+        ...(filename ? downloadHeaders(filename) : {}),
       },
     });
   }
@@ -875,7 +887,7 @@ export async function createApp(options: Options = {}) {
   app.get("/api/drive/image/:id", (c) =>
     image(c.get("user").id, c.req.param("id")),
   );
-  async function storageImage(art: Artwork, size?: 512 | 1024) {
+  async function storageImage(art: Artwork, size?: 512 | 1024, filename?: string) {
     if (!objects || !art.storageKey) throw new HTTPException(404);
     const key = `${art.storageKey}/${size ? `${size}.webp` : "original"}`;
     const body = objects.openRead
@@ -890,6 +902,7 @@ export async function createApp(options: Options = {}) {
         Vary: "Authorization, Cookie",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; sandbox",
+        ...(filename ? downloadHeaders(filename) : {}),
       },
     });
   }
@@ -903,10 +916,11 @@ export async function createApp(options: Options = {}) {
   });
   app.get("/api/artworks/:id/image", async (c) => {
     const art = await requireArtwork(c.get("user").id, c.req.param("id"));
-    if (art.source === "storage") return storageImage(art);
+    const filename = c.req.query("download") === "1" ? artworkFilename(art) : undefined;
+    if (art.source === "storage") return storageImage(art, undefined, filename);
     if (art.source !== "drive" || !art.driveId || !art.ownerId)
       throw new HTTPException(404);
-    return image(art.ownerId, art.driveId);
+    return image(art.ownerId, art.driveId, filename);
   });
   app.post("/api/drive/import", async (c) => {
     const b = await parse(c),
