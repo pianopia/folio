@@ -15,6 +15,8 @@ import {
   MAX_DIRECT_UPLOAD_BYTES,
   MAX_IMAGE_PIXELS,
   MAX_NON_JPEG_PIXELS,
+  MAX_HEIF_PIXELS,
+  equivalentImageTypes,
   DIRECT_IMAGE_TYPES,
   prepareDirectPreviews,
   readableFromWeb,
@@ -469,7 +471,7 @@ export async function createApp(options: Options = {}) {
       directUpload: true,
       maxDirectBytes: MAX_DIRECT_UPLOAD_BYTES,
       maxPixels: MAX_IMAGE_PIXELS,
-      maxPixelsByType: { "image/jpeg": MAX_IMAGE_PIXELS, "image/png": MAX_NON_JPEG_PIXELS, "image/webp": MAX_NON_JPEG_PIXELS, "image/gif": MAX_NON_JPEG_PIXELS },
+      maxPixelsByType: { "image/jpeg": MAX_IMAGE_PIXELS, "image/png": MAX_NON_JPEG_PIXELS, "image/webp": MAX_NON_JPEG_PIXELS, "image/gif": MAX_NON_JPEG_PIXELS, "image/heic": MAX_HEIF_PIXELS, "image/heif": MAX_HEIF_PIXELS },
     });
   });
   app.post("/api/uploads/init", async (c) => {
@@ -482,10 +484,10 @@ export async function createApp(options: Options = {}) {
       throw new HTTPException(413, { message: "画像は1枚100MB以下にしてください" });
     const contentType = typeof body.contentType === "string" ? body.contentType : "";
     if (!DIRECT_IMAGE_TYPES[contentType])
-      throw new HTTPException(415, { message: "JPEG・PNG・WebP・GIFを選択してください" });
+      throw new HTTPException(415, { message: "JPEG・PNG・WebP・GIF・HEIC・HEIFを選択してください" });
     const width = body.width === undefined ? undefined : Number(body.width);
     const height = body.height === undefined ? undefined : Number(body.height);
-    const pixelLimit = contentType === "image/jpeg" ? MAX_IMAGE_PIXELS : MAX_NON_JPEG_PIXELS;
+    const pixelLimit = contentType === "image/jpeg" ? MAX_IMAGE_PIXELS : (contentType === "image/heic" || contentType === "image/heif") ? MAX_HEIF_PIXELS : MAX_NON_JPEG_PIXELS;
     if ((width === undefined) !== (height === undefined) || (width !== undefined && (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height! <= 0 || width * height! > pixelLimit)))
       throw new HTTPException(413, { message: `画像は${(pixelLimit / 10_000).toLocaleString("ja-JP")}万画素以下にしてください` });
     const filename = typeof body.filename === "string" ? body.filename.replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200) : "";
@@ -591,7 +593,7 @@ export async function createApp(options: Options = {}) {
         pending.driveId = driveId;
       }
       if (objectSize !== pending.size || objectSize > MAX_DIRECT_UPLOAD_BYTES) throw new HTTPException(413, { message: "アップロードされた画像のサイズが一致しません。もう一度アップロードしてください" });
-      if (actualType !== pending.contentType || !DIRECT_IMAGE_TYPES[actualType]) throw new HTTPException(415, { message: "画像形式が一致しません。JPEG・PNG・WebP・GIFを選択してください" });
+      if (!equivalentImageTypes(actualType, pending.contentType) || !DIRECT_IMAGE_TYPES[actualType]) throw new HTTPException(415, { message: "画像形式が一致しません。JPEG・PNG・WebP・GIF・HEIC・HEIFを選択してください" });
       const previewStream = pending.target === "storage"
         ? () => objects!.openRead!(pending.storageKey + "/original")
         : async () => {

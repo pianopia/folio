@@ -59,6 +59,7 @@ async function png() {
     .png()
     .toBuffer();
 }
+const heic = new Uint8Array(await Bun.file(`${import.meta.dir}/test-fixtures/basic-8bit-srgb.heic`).arrayBuffer());
 function post(
   app: Awaited<ReturnType<typeof createApp>>["app"],
   token: string,
@@ -131,6 +132,25 @@ test("unconnected users upload private originals and bounded previews to Storage
   } finally {
     db.close();
   }
+});
+
+test("multipart HEIC stores the untouched original and emits browser-safe WebP previews", async () => {
+  const store = memoryStorage(), { app, db } = await createApp({ database: ":memory:", webOrigin: origin, objectStorage: store.backend });
+  try {
+    await addUser(db, alice, "a");
+    const group = await (await client(app, "a")("/groups", "POST", { name: "Textures" })).json();
+    const response = await post(app, "a", group.id, heic, "image/heic", "texture.heic");
+    expect(response.status).toBe(201);
+    const art = await response.json();
+    expect(art.contentType).toBe("image/heic");
+    expect(store.data.get(`${art.storageKey}/original`)?.bytes).toEqual(heic);
+    expect(store.data.get(`${art.storageKey}/original`)?.type).toBe("image/heic");
+    for (const size of [512, 1024]) {
+      const preview = store.data.get(`${art.storageKey}/${size}.webp`)!;
+      expect(preview.type).toBe("image/webp");
+      expect((await sharp(preview.bytes).metadata()).format).toBe("webp");
+    }
+  } finally { db.close(); }
 });
 
 test("rejects disguised SVG/HTML, invalid image payloads, oversized files and unsupported formats without creating objects", async () => {
@@ -236,6 +256,29 @@ test("direct upload validates init, streams finalization, and is idempotent", as
     const repeated = await a(`/uploads/${session.uploadId}/complete`, "POST", {});
     expect(repeated.status).toBe(200); expect((await repeated.json()).id).toBe(art.id);
     expect((await a(`/artworks/${art.id}/image`)).status).toBe(200);
+  } finally { db.close(); }
+});
+
+test("direct HEIF accepts Drive/GCS MIME equivalence and generates WebP previews", async () => {
+  const store = memoryStorage(), { app, db } = await createApp({ database: ":memory:", webOrigin: origin, objectStorage: store.backend });
+  try {
+    await addUser(db, alice, "a");
+    const a = client(app, "a"), group = await (await a("/groups", "POST", { name: "Textures" })).json();
+    const status = await (await a("/uploads/status")).json();
+    expect(status.maxPixelsByType["image/heic"]).toBe(32_000_000);
+    expect(status.maxPixelsByType["image/heif"]).toBe(32_000_000);
+    const init = await a("/uploads/init", "POST", { groupId: group.id, filename: "original.heif", contentType: "image/heif", size: heic.byteLength });
+    expect(init.status).toBe(201);
+    const session = await init.json();
+    store.uploadSession(session.uploadUrl, heic, "image/heic");
+    store.failReads();
+    expect((await a(`/uploads/${session.uploadId}/complete`, "POST", {})).status).toBe(502);
+    const completed = await a(`/uploads/${session.uploadId}/complete`, "POST", {});
+    expect(completed.status).toBe(201);
+    const art = await completed.json();
+    expect(art.contentType).toBe("image/heif");
+    expect(store.data.get(`${art.storageKey}/original`)?.bytes).toEqual(heic);
+    expect((await sharp(store.data.get(`${art.storageKey}/512.webp`)!.bytes).metadata()).format).toBe("webp");
   } finally { db.close(); }
 });
 
