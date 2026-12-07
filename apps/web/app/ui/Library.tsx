@@ -184,11 +184,11 @@ export default function Library() {
       }>("/auth/me");
       setUser(identity.user);
       setConfigured(identity.configured);
-      clearDriveCaches();
-      setFiles([]);
-      setChosen([]);
-      setSelected(null);
       if (!identity.user) {
+        clearDriveCaches();
+        setFiles([]);
+        setChosen([]);
+        setSelected(null);
         setData({ groups: [], artworks: [] });
         setConnected(false);
         setMode("demo");
@@ -226,13 +226,8 @@ export default function Library() {
       new URLSearchParams(window.location.search).get("native") === "1",
     );
     void load();
-    const refresh = () => {
-      if (document.visibilityState === "visible") void load();
-    };
-    document.addEventListener("visibilitychange", refresh);
     return () => {
       clearTimeout(toastTimer.current);
-      document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
   function update(d: LibraryData) {

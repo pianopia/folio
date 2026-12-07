@@ -150,10 +150,11 @@ export function setupAuth(
       : undefined;
   }
   app.use("/api/*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
     const reqOrigin = c.req.header("Origin");
-    if (reqOrigin && reqOrigin !== origin)
+    if (reqOrigin && reqOrigin !== origin) {
+      c.header("Cache-Control", "no-store");
       return c.json({ error: "Origin not allowed" }, 403);
+    }
     const publicPaths = [
       "/api/health",
       "/api/auth/me",
@@ -182,14 +183,19 @@ export function setupAuth(
           "/api/session",
           "/api/auth/device/approve",
         ].includes(c.req.path)
-      )
+      ) {
+        c.header("Cache-Control", "no-store");
         return c.json({ error: "アカウントの削除を完了してください" }, 403);
+      }
       c.set("user", identity.user);
       c.set("sessionHash", identity.sessionHash);
     }
-    if (!publicPaths.includes(c.req.path) && !identity)
+    if (!publicPaths.includes(c.req.path) && !identity) {
+      c.header("Cache-Control", "no-store");
       return c.json({ error: "Googleアカウントでログインしてください" }, 401);
-    return next();
+    }
+    await next();
+    if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
   });
   app.get("/api/auth/me", (c) =>
     (async () =>
