@@ -827,23 +827,34 @@ export async function createApp(options: Options = {}) {
       })),
     });
   });
-  async function thumbnail(c: Context, userId: string, id: string) {
+  async function thumbnail(c: Context, userId: string, id: string, ifNoneMatch?: string) {
     if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new HTTPException(400);
     await googleToken(userId);
     const preview = await cache(userId).preview(
       id,
       c.req.query("size") === "1024" ? 1024 : 512,
     );
-    // No browser/disk caching: logout or removed membership must take effect on the next request.
+    const etag = `"${preview.etag.replace(/^"|"$/g, "")}"`;
+    if (etagMatches(ifNoneMatch, etag))
+      return new Response(null, { status: 304, headers: imageHeaders(etag, false) });
     return new Response(preview.bytes as BodyInit, {
       headers: {
+        ...imageHeaders(etag, false),
         "Content-Type": preview.contentType,
-        "Cache-Control": "no-store",
-        Vary: "Authorization, Cookie",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
       },
     });
+  }
+  function etagMatches(header: string | undefined, etag: string) {
+    return header?.split(",").some((value) => value.trim() === etag) ?? false;
+  }
+  function imageHeaders(etag: string, download: boolean) {
+    return {
+      "Cache-Control": download ? "no-store" : "private, max-age=300",
+      ETag: etag,
+      Vary: "Authorization, Cookie",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    };
   }
   function downloadHeaders(filename: string) {
     const safe = filename.replace(/[\/\r\n\0]/g, "_").trim() || "artwork";
@@ -856,7 +867,7 @@ export async function createApp(options: Options = {}) {
     const ext = extByType[art.contentType ?? ""] ?? ".img";
     return /\.[a-z0-9]{2,5}$/i.test(title) ? title : `${title}${ext}`;
   }
-  async function image(userId: string, id: string, filename?: string) {
+  async function image(userId: string, id: string, filename?: string, download = false, ifNoneMatch?: string) {
     if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new HTTPException(400);
     const access = await googleToken(userId);
     const r = await fetch(
@@ -870,13 +881,15 @@ export async function createApp(options: Options = {}) {
       throw new HTTPException(502, { message: "画像を取得できませんでした" });
     if (!r.headers.get("content-type")?.startsWith("image/"))
       throw new HTTPException(415);
+    const etag = r.headers.get("etag") ?? `"drive-${id}"`;
+    if (!download && etagMatches(ifNoneMatch, etag)) {
+      await r.body?.cancel();
+      return new Response(null, { status: 304, headers: imageHeaders(etag, false) });
+    }
     return new Response(r.body, {
       headers: {
         "Content-Type": r.headers.get("content-type")!,
-        "Cache-Control": "no-store",
-        Vary: "Authorization, Cookie",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
+        ...imageHeaders(etag, download),
         ...(filename ? downloadHeaders(filename) : {}),
       },
     });
@@ -887,9 +900,13 @@ export async function createApp(options: Options = {}) {
   app.get("/api/drive/image/:id", (c) =>
     image(c.get("user").id, c.req.param("id")),
   );
-  async function storageImage(art: Artwork, size?: 512 | 1024, filename?: string) {
+  async function storageImage(art: Artwork, size?: 512 | 1024, filename?: string, download = false, ifNoneMatch?: string) {
     if (!objects || !art.storageKey) throw new HTTPException(404);
     const key = `${art.storageKey}/${size ? `${size}.webp` : "original"}`;
+    // Artwork objects are immutable; a same-id replacement must change this ETag source.
+    const etag = `"${key}"`;
+    if (!download && etagMatches(ifNoneMatch, etag))
+      return new Response(null, { status: 304, headers: imageHeaders(etag, false) });
     const body = objects.openRead
       ? Readable.toWeb(objects.openRead(key)) as unknown as ReadableStream<Uint8Array>
       : await objects.read(key) as BodyInit;
@@ -898,10 +915,7 @@ export async function createApp(options: Options = {}) {
         "Content-Type": size
           ? "image/webp"
           : (art.contentType ?? "application/octet-stream"),
-        "Cache-Control": "no-store",
-        Vary: "Authorization, Cookie",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "default-src 'none'; sandbox",
+        ...imageHeaders(etag, download),
         ...(filename ? downloadHeaders(filename) : {}),
       },
     });
@@ -909,18 +923,19 @@ export async function createApp(options: Options = {}) {
   app.get("/api/artworks/:id/thumbnail", async (c) => {
     const art = await requireArtwork(c.get("user").id, c.req.param("id"));
     if (art.source === "storage")
-      return storageImage(art, c.req.query("size") === "1024" ? 1024 : 512);
+      return storageImage(art, c.req.query("size") === "1024" ? 1024 : 512, undefined, false, c.req.header("If-None-Match"));
     if (art.source !== "drive" || !art.driveId || !art.ownerId)
       throw new HTTPException(404);
-    return thumbnail(c, art.ownerId, art.driveId);
+    return thumbnail(c, art.ownerId, art.driveId, c.req.header("If-None-Match"));
   });
   app.get("/api/artworks/:id/image", async (c) => {
     const art = await requireArtwork(c.get("user").id, c.req.param("id"));
     const filename = c.req.query("download") === "1" ? artworkFilename(art) : undefined;
-    if (art.source === "storage") return storageImage(art, undefined, filename);
+    const download = c.req.query("download") === "1";
+    if (art.source === "storage") return storageImage(art, undefined, filename, download, c.req.header("If-None-Match"));
     if (art.source !== "drive" || !art.driveId || !art.ownerId)
       throw new HTTPException(404);
-    return image(art.ownerId, art.driveId, filename);
+    return image(art.ownerId, art.driveId, filename, download, c.req.header("If-None-Match"));
   });
   app.post("/api/drive/import", async (c) => {
     const b = await parse(c),

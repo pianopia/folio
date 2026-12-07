@@ -113,15 +113,27 @@ test("unconnected users upload private originals and bounded previews to Storage
     const loaded = await a(`/artworks/${art.id}/image`);
     expect(loaded.status).toBe(200);
     expect(Buffer.from(await loaded.arrayBuffer())).toEqual(original);
-    expect(loaded.headers.get("Cache-Control")).toBe("no-store");
+    expect(loaded.headers.get("Cache-Control")).toBe("private, max-age=300");
+    const imageEtag = loaded.headers.get("etag")!;
+    expect(imageEtag).toBeTruthy();
+    expect((await a(`/artworks/${art.id}/image`, "GET", undefined, { "If-None-Match": imageEtag })).status).toBe(304);
+    expect((await app.request(origin + `/api/artworks/${art.id}/image`, { headers: { "If-None-Match": imageEtag } })).status).toBe(401);
+    expect((await b(`/artworks/${art.id}/image`, "GET", undefined, { "If-None-Match": imageEtag })).status).toBe(404);
     expect(loaded.headers.get("content-disposition")).toBeNull();
     const download = await a(`/artworks/${art.id}/image?download=1`);
+    expect(download.headers.get("Cache-Control")).toBe("no-store");
     expect(download.status).toBe(200);
     expect(download.headers.get("content-disposition")).toContain('attachment; filename="Artwork.png"');
     expect(Buffer.from(await download.arrayBuffer())).toEqual(original);
     expect((await app.request(origin + `/api/artworks/${art.id}/image?download=1`)).status).toBe(401);
     const preview = await a(`/artworks/${art.id}/thumbnail?size=512`);
     expect(preview.headers.get("content-type")).toBe("image/webp");
+    expect(preview.headers.get("Cache-Control")).toBe("private, max-age=300");
+    const previewEtag = preview.headers.get("etag")!;
+    expect(previewEtag).toBeTruthy();
+    expect((await a(`/artworks/${art.id}/thumbnail?size=512`, "GET", undefined, { "If-None-Match": previewEtag })).status).toBe(304);
+    expect((await app.request(origin + `/api/artworks/${art.id}/thumbnail`, { headers: { "If-None-Match": previewEtag } })).status).toBe(401);
+    expect((await b(`/artworks/${art.id}/thumbnail`, "GET", undefined, { "If-None-Match": previewEtag })).status).toBe(404);
     expect(
       (await sharp(await preview.arrayBuffer()).metadata()).width,
     ).toBeLessThanOrEqual(512);
@@ -131,7 +143,8 @@ test("unconnected users upload private originals and bounded previews to Storage
     expect((await b(`/artworks/${art.id}/image`)).status).toBe(200);
     expect((await post(app, "b", group.id, original)).status).toBe(404);
     await a(`/groups/${group.id}/members/${bob.id}`, "DELETE");
-    expect((await b(`/artworks/${art.id}/thumbnail`)).status).toBe(404);
+    expect((await b(`/artworks/${art.id}/thumbnail`, "GET", undefined, { "If-None-Match": previewEtag })).status).toBe(404);
+    expect((await a("/library")).headers.get("Cache-Control")).toBe("no-store");
     expect((await a(`/artworks/${art.id}`, "DELETE")).status).toBe(204);
     expect(store.data.size).toBe(0);
     expect((await a(`/artworks/${art.id}/image`)).status).toBe(404);
